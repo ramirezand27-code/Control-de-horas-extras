@@ -85,6 +85,9 @@ input[readonly]{background:#eef2f1;color:var(--ink-2)}
 .calc .v{font-family:'Roboto Mono',monospace;font-size:18px;font-weight:600;margin-top:2px}
 .calc .v.destaca{color:var(--verde)}
 .calc .tipo{font-family:'Barlow Condensed',sans-serif;font-size:17px;font-weight:700;letter-spacing:.04em;margin-top:3px}
+.nota-calc{font-size:12px;color:var(--ambar);font-weight:600;margin:9px 0 0;
+  padding-left:11px;border-left:3px solid var(--ambar)}
+.nota-calc[hidden]{display:none}
 @media(max-width:560px){.calc{grid-template-columns:1fr 1fr}}
 
 .firma-cab{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
@@ -260,6 +263,7 @@ table.tb tr:nth-child(even) td{background:#f7f9f8}
       <div><div class="k">Ordinaria</div><div class="v" id="cOrd">—</div></div>
       <div><div class="k">Horas extra</div><div class="v destaca" id="cExtra">0.00</div></div>
     </div>
+    <p class="nota-calc" id="cNota" hidden></p>
   </div>
 
   <div class="bloque">
@@ -371,6 +375,9 @@ const PIN_VERIFICADOR='2026';
 // Jornadas ordinarias según el Código de Trabajo
 const JORNADA={DIURNA:8,MIXTA:7,NOCTURNA:6};
 
+// Los sábados la jornada diurna es de 4 horas en todas las áreas
+const JORNADA_SABADO_DIURNA=4;
+
 const MESES=['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO',
              'AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
 
@@ -432,34 +439,68 @@ function aHoras(txt){
   const [h,m]=txt.split(':').map(Number);
   return h+m/60;
 }
+// Día de la semana de una fecha "AAAA-MM-DD": 0 domingo … 6 sábado.
+// Se arma con año, mes y día por separado para que no se corra por la zona horaria.
+function diaSemana(fecha){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha||''))return null;
+  const [a,m,d]=fecha.split('-').map(Number);
+  return new Date(a,m-1,d).getDay();
+}
+function esMantenimiento(puesto){return /MANTENIMIENTO/i.test(puesto||'');}
+
 // Clasifica la jornada: nocturna si entra de 18:00 en adelante o antes de 05:00;
 // de lo contrario diurna si termina a las 19:00 o antes, y mixta si se extiende más allá.
-function clasifica(e,s){
+// Reglas de Cocales: los sábados la jornada diurna es de 4 horas para todas las áreas,
+// y de lunes a viernes al turno diurno de mantenimiento se le descuenta la hora de almuerzo.
+function clasifica(e,s,ctx){
+  ctx=ctx||{};
   let dur=(s-e)%24; if(dur<=0)dur+=24;
   const tipo=(e>=18||e<5)?'NOCTURNA':((e+dur)<=19?'DIURNA':'MIXTA');
-  return {tipo:tipo,trabajadas:dur,ordinaria:JORNADA[tipo],
-          extra:Math.max(0,Math.round((dur-JORNADA[tipo])*100)/100)};
+  const dia=diaSemana(ctx.fecha);
+
+  let ordinaria=JORNADA[tipo];
+  if(tipo==='DIURNA'&&dia===6)ordinaria=JORNADA_SABADO_DIURNA;
+
+  let almuerzo=0;
+  if(tipo==='DIURNA'&&esMantenimiento(ctx.puesto)&&dia!==null&&dia>=1&&dia<=5)almuerzo=1;
+
+  const efectivas=Math.max(0,dur-almuerzo);
+  return {tipo:tipo,trabajadas:dur,almuerzo:almuerzo,efectivas:efectivas,
+          sabado:(tipo==='DIURNA'&&dia===6),ordinaria:ordinaria,
+          extra:Math.max(0,Math.round((efectivas-ordinaria)*100)/100)};
 }
 function calculaDe(r){
   const e=aHoras(r.entrada),s=aHoras(r.salida);
   if(e===null||s===null)return null;
-  const c=clasifica(e,s);
+  const c=clasifica(e,s,{fecha:r.fecha,puesto:r.puesto});
   // Si el verificador ajustó las horas, mandan las suyas
   if(r.ajuste!=null){c.extra=Number(r.ajuste);}
   if(r.tipoAjuste){c.tipo=r.tipoAjuste;c.ordinaria=JORNADA[r.tipoAjuste];}
   return c;
 }
+// Texto que explica un descuento o una jornada distinta a la normal
+function notaJornada(c){
+  const partes=[];
+  if(c.sabado)partes.push('Sábado: la jornada diurna es de 4 horas');
+  if(c.almuerzo)partes.push('Mantenimiento: se descuenta 1 hora de almuerzo');
+  return partes.join(' · ');
+}
 function calcula(){
   const e=aHoras($('entrada').value),s=aHoras($('salida').value);
+  const p=porFila(Number($('persona').value));
   if(e===null||s===null){
     $('cTipo').textContent='—';$('cTrab').textContent='0.00';
-    $('cOrd').textContent='—';$('cExtra').textContent='0.00';return;
+    $('cOrd').textContent='—';$('cExtra').textContent='0.00';
+    $('cNota').textContent='';$('cNota').hidden=true;return;
   }
-  const c=clasifica(e,s);
+  const c=clasifica(e,s,{fecha:$('fecha').value,puesto:p?p.puesto:''});
   $('cTipo').textContent=c.tipo;
-  $('cTrab').textContent=fmt(c.trabajadas,2);
+  $('cTrab').textContent=fmt(c.almuerzo?c.efectivas:c.trabajadas,2);
   $('cOrd').textContent=fmt(c.ordinaria,0);
   $('cExtra').textContent=fmt(c.extra,2);
+  const nota=notaJornada(c);
+  $('cNota').textContent=nota;
+  $('cNota').hidden=!nota;
 }
 
 /* ===================== Firma ===================== */
@@ -537,6 +578,7 @@ function pintaPersona(){
   $('codigo').value=p?p.codigo:'';
   $('puesto').value=p?p.puesto:'';
   $('persona').classList.remove('error');
+  calcula();
 }
 function guardar(){
   const obligatorios=[['persona','Nombre del colaborador'],['fecha','Fecha'],
@@ -556,7 +598,8 @@ function guardar(){
     aviso('Falta la firma del colaborador','mal');return;}
 
   const p=porFila(Number($('persona').value));
-  const c=clasifica(aHoras($('entrada').value),aHoras($('salida').value));
+  const c=clasifica(aHoras($('entrada').value),aHoras($('salida').value),
+                    {fecha:$('fecha').value,puesto:p.puesto});
 
   // Un colaborador no puede tener dos registros del mismo día
   const dup=registros.find(r=>r.fila===p.fila&&r.fecha===$('fecha').value);
@@ -639,10 +682,11 @@ function pintarValidacion(){
       <div class="reg-datos">
         <div class="dato"><div class="k">Entrada</div><div class="v">${r.entrada}</div></div>
         <div class="dato"><div class="k">Salida</div><div class="v">${r.salida}</div></div>
-        <div class="dato"><div class="k">Trabajadas</div><div class="v">${fmt(c.trabajadas,2)}</div></div>
+        <div class="dato"><div class="k">Trabajadas</div><div class="v">${fmt(c.almuerzo?c.efectivas:c.trabajadas,2)}</div></div>
         <div class="dato"><div class="k">Jornada</div><div class="v" style="font-size:12px">${c.tipo}</div></div>
         <div class="dato"><div class="k">Horas extra</div><div class="v" style="color:var(--verde)">${fmt(c.extra,2)}</div></div>
       </div>
+      ${notaJornada(c)?`<div style="font-size:12px;color:var(--ambar);font-weight:600;margin-top:8px">${notaJornada(c)}</div>`:''}
       ${r.actividad?`<div style="font-size:12px;color:var(--ink-2);margin-top:8px"><b>Actividad:</b> ${r.actividad}</div>`:''}
       ${r.motivo?`<div style="font-size:12px;color:#2E5AAC;margin-top:6px"><b>Ajuste:</b> ${r.motivo}</div>`:''}
       <div class="reg-pie">
@@ -736,8 +780,8 @@ function verFirma(id){
     <tr><th>Colaborador</th><td>${r.nombres} ${r.apellidos}</td></tr>
     <tr><th>Puesto</th><td>${r.puesto}</td></tr>
     <tr><th>Entrada / salida</th><td>${r.entrada} — ${r.salida}</td></tr>
-    <tr><th>Horas trabajadas</th><td>${fmt(c.trabajadas,2)}</td></tr>
-    <tr><th>Tipo de jornada</th><td>${c.tipo}</td></tr>
+    <tr><th>Horas trabajadas</th><td>${fmt(c.trabajadas,2)}${c.almuerzo?' (menos 1 hora de almuerzo: '+fmt(c.efectivas,2)+')':''}</td></tr>
+    <tr><th>Tipo de jornada</th><td>${c.tipo}${c.sabado?' · sábado, ordinaria de 4 horas':''}</td></tr>
     <tr><th>Horas extraordinarias</th><td><b>${fmt(c.extra,2)}</b></td></tr>
     <tr><th>Actividades</th><td>${r.actividad||'—'}</td></tr>
     <tr><th>Ajuste del verificador</th><td>${r.motivo||'—'}</td></tr>
@@ -881,7 +925,9 @@ function exportarExcel(){
       'FECHA':r.fecha,'DIA':Number(r.fecha.slice(8,10)),'FILA':r.fila,
       'CÓDIGO':r.codigo,'EMPRESA':r.empresa,'NOMBRES':r.nombres,'APELLIDOS':r.apellidos,
       'PUESTO':r.puesto,'ENTRADA':r.entrada,'SALIDA':r.salida,
-      'HORAS TRABAJADAS':c.trabajadas,'JORNADA':c.tipo,
+      'HORAS TRABAJADAS':c.trabajadas,'ALMUERZO':c.almuerzo||0,
+      'HORAS EFECTIVAS':c.almuerzo?c.efectivas:c.trabajadas,
+      'JORNADA':c.tipo,'ORDINARIA':c.ordinaria,
       'DIURNA':c.tipo==='DIURNA'?c.extra:0,
       'MIXTA':c.tipo==='MIXTA'?c.extra:0,
       'NOCTURNA':c.tipo==='NOCTURNA'?c.extra:0,
@@ -893,9 +939,10 @@ function exportarExcel(){
   });
   const hB=XLSX.utils.json_to_sheet(base);
   hB['!cols']=[{wch:11},{wch:5},{wch:5},{wch:15},{wch:9},{wch:24},{wch:22},{wch:24},
-               {wch:9},{wch:9},{wch:17},{wch:11},{wch:9},{wch:9},{wch:10},{wch:12},
+               {wch:9},{wch:9},{wch:17},{wch:10},{wch:16},{wch:11},{wch:11},
+               {wch:9},{wch:9},{wch:10},{wch:12},
                {wch:36},{wch:11},{wch:20},{wch:20},{wch:30},{wch:10}];
-  hB['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:base.length,c:21}})};
+  hB['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:base.length,c:24}})};
   hB['!freeze']={xSplit:0,ySplit:1};
   XLSX.utils.book_append_sheet(libro,hB,'BASE HORARIO');
 
