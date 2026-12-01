@@ -158,6 +158,12 @@ table.tb tr:nth-child(even) td{background:#f7f9f8}
 .nota{font-size:12px;color:var(--ink-2);background:#fff;border:1px solid var(--line);
   border-left:3px solid var(--ambar);border-radius:var(--radius);padding:11px 13px;margin-top:14px}
 
+.fuente{display:flex;gap:0;margin-top:14px;border:1px solid var(--line);
+  border-radius:var(--radius);overflow:hidden;background:#fff}
+.fuente button{flex:1;background:none;border:none;padding:11px 8px;cursor:pointer;
+  font-family:'Barlow Condensed',sans-serif;font-size:15px;font-weight:600;
+  letter-spacing:.05em;text-transform:uppercase;color:#8a9793;transition:.15s}
+.fuente button[aria-pressed="true"]{background:var(--verde);color:#fff}
 .candado{text-align:center;padding:40px 20px}
 .candado .ic{font-size:34px;opacity:.3}
 .candado p{font-size:13px;color:var(--ink-2);max-width:380px;margin:10px auto 16px}
@@ -280,10 +286,22 @@ table.tb tr:nth-child(even) td{background:#f7f9f8}
   </div>
 
   <div id="panelVal" hidden>
+    <div class="fuente">
+      <button id="vLocal" aria-pressed="false" onclick="fuenteVal('local')">Este dispositivo</button>
+      <button id="vTodos" aria-pressed="true" onclick="fuenteVal('todos')">Todos los dispositivos</button>
+    </div>
     <div class="filtros">
       <div>
-        <label for="vFecha">Día a revisar</label>
-        <input type="date" id="vFecha" onchange="pintarValidacion()">
+        <label for="vDesde">Desde</label>
+        <input type="date" id="vDesde" onchange="pintarValidacion()">
+      </div>
+      <div>
+        <label for="vHasta">Hasta</label>
+        <input type="date" id="vHasta" onchange="pintarValidacion()">
+      </div>
+      <div>
+        <label for="vBusca">Buscar colaborador</label>
+        <input type="text" id="vBusca" placeholder="Ej. Almira" oninput="pintarValidacion()">
       </div>
       <div>
         <label for="vEstado">Estado</label>
@@ -345,7 +363,7 @@ table.tb tr:nth-child(even) td{background:#f7f9f8}
 /* ===================== Configuración ===================== */
 // Para sincronizar a Google Sheets, pegue aquí la URL del Apps Script.
 // Déjelo vacío y la aplicación funciona igual, guardando en el dispositivo.
-const SHEETS_URL='';
+const SHEETS_URL='https://script.google.com/macros/s/AKfycbxjA3b6YelTnzOommRhKWfrftkr-_NP9F4_M-vAQKJxpu1JKwdf1rk08dUPqh-yBmK_/exec';
 
 // Código de acceso del verificador. Cámbielo por el que prefiera.
 const PIN_VERIFICADOR='2026';
@@ -376,7 +394,10 @@ const NOMINA=[
 {fila:16,codigo:'DISALT-01082',empresa:'DSA',nombres:'JUAN JOSE',apellidos:'BALCAZ MONTERROSO',puesto:'MONTACARGUISTA'},
 {fila:17,codigo:'DISALT-01079',empresa:'DSA',nombres:'ELIAS ADOLFO',apellidos:'GARCIA MIS',puesto:'MONTACARGUISTA'},
 {fila:18,codigo:'DISALT-01080',empresa:'DSA',nombres:'ERICK MARDOQUEO',apellidos:'TOS PAR',puesto:'MONTACARGUISTA'},
-{fila:19,codigo:'DISALT-01084',empresa:'DSA',nombres:'LUIS ARMANDO',apellidos:'YOC GARCIA',puesto:'MONTACARGUISTA'}
+{fila:19,codigo:'DISALT-01084',empresa:'DSA',nombres:'LUIS ARMANDO',apellidos:'YOC GARCIA',puesto:'MONTACARGUISTA'},
+{fila:20,codigo:'DISALT-00007',empresa:'DSA',nombres:'ELISA MADAHI',apellidos:'ATZ GUARCAX',puesto:'AUXILIAR DE MANTENIMIENTO'},
+{fila:21,codigo:'DISALT-00845',empresa:'DSA',nombres:'KEVIN JEOVANNI',apellidos:'MAQUIN DUARTE',puesto:'AUXILIAR DE MANTENIMIENTO'},
+{fila:22,codigo:'DISALT-01023',empresa:'DSA',nombres:'JORGE FRANCISCO',apellidos:'MIRANDA ALMIRA',puesto:'AUXILIAR DE MANTENIMIENTO'}
 ];
 
 /* ===================== Almacenamiento ===================== */
@@ -549,7 +570,7 @@ function guardar(){
     actividad:$('actividad').value.trim(),
     tipo:c.tipo,trabajadas:c.trabajadas,extra:c.extra,
     ajuste:null,tipoAjuste:null,motivo:'',
-    estado:'pendiente',validadoPor:'',validadoEn:'',
+    estado:'pendiente',validadoPor:'',validadoEn:'',local:true,
     firma:dataFirma(),
     capturadoEn:new Date().toLocaleString('es-GT')
   };
@@ -568,6 +589,14 @@ function limpiarFormulario(){
 
 /* ===================== Validación ===================== */
 let validacionAbierta=false;
+let origenVal='todos';
+function fuenteVal(f){
+  origenVal=f;
+  $('vLocal').setAttribute('aria-pressed',f==='local');
+  $('vTodos').setAttribute('aria-pressed',f==='todos');
+  if(f==='todos')bajarDeNube(pintarValidacion);
+  else pintarValidacion();
+}
 function abrirValidacion(){
   if($('pin').value!==PIN_VERIFICADOR){aviso('Código incorrecto','mal');$('pin').value='';return;}
   validacionAbierta=true;
@@ -576,13 +605,18 @@ function abrirValidacion(){
   bajarDeNube(pintarValidacion);
 }
 function registrosDia(){
-  const f=$('vFecha').value, est=$('vEstado').value;
+  const d=$('vDesde').value, h=$('vHasta').value, est=$('vEstado').value;
+  const b=($('vBusca').value||'').trim().toLowerCase();
   return registros.filter(r=>{
-    if(f&&r.fecha!==f)return false;
+    if(d&&r.fecha<d)return false;
+    if(h&&r.fecha>h)return false;
     if(est==='pend'&&r.estado!=='pendiente')return false;
     if(est==='apro'&&r.estado!=='aprobado')return false;
+    if(b&&!((r.nombres+' '+r.apellidos).toLowerCase().includes(b)))return false;
+    if(origenVal==='local'&&!r.local)return false;
     return true;
-  }).sort((a,b)=>a.fila-b.fila);
+  }).sort((a,b2)=>(b2.fecha+String(b2.fila).padStart(2,'0'))
+      .localeCompare(a.fecha+String(a.fila).padStart(2,'0')));
 }
 function pintarValidacion(){
   const lista=registrosDia(),cont=$('listaVal');
@@ -811,7 +845,7 @@ function exportarExcel(){
 
     let sD=0,sM=0,sN=0;
     NOMINA.forEach(p=>{
-      const f=10+p.fila; // fila 11 a 29
+      const f=10+p.fila; // la fila 1 del formato es el renglón 11
       pon('A'+f,p.fila,'n');
       pon('B'+f,p.codigo);pon('C'+f,p.empresa);
       pon('D'+f,p.nombres);pon('E'+f,p.apellidos);pon('F'+f,p.puesto);
@@ -826,12 +860,14 @@ function exportarExcel(){
       ponHora('J'+f,r.entrada);ponHora('K'+f,r.salida);
       pon('L'+f,r.actividad||'');
     });
-    pon('C30','TOTAL HORAS POR DÍA');
-    pon('F30',Math.round((sD+sM+sN)*100)/100,'n');
-    pon('G30',Math.round(sD*100)/100,'n');
-    pon('H30',Math.round(sM*100)/100,'n');
-    pon('I30',Math.round(sN*100)/100,'n');
-    hoja['!ref']='A1:T32';
+    // La fila de totales va justo debajo del último colaborador
+    const fT=11+NOMINA.length;
+    pon('C'+fT,'TOTAL HORAS POR DÍA');
+    pon('F'+fT,Math.round((sD+sM+sN)*100)/100,'n');
+    pon('G'+fT,Math.round(sD*100)/100,'n');
+    pon('H'+fT,Math.round(sM*100)/100,'n');
+    pon('I'+fT,Math.round(sN*100)/100,'n');
+    hoja['!ref']='A1:T'+(fT+2);
     hoja['!cols']=[{wch:5},{wch:15},{wch:9},{wch:24},{wch:22},{wch:24},
                    {wch:9},{wch:9},{wch:10},{wch:10},{wch:10},{wch:38}];
     XLSX.utils.book_append_sheet(libro,hoja,'DIA '+d);
@@ -1004,7 +1040,8 @@ MESES.forEach((m,i)=>{
 cargar();
 const hoy=new Date();
 $('fecha').value=hoyISO();
-$('vFecha').value=hoyISO();
+$('vDesde').value=hoyISO().slice(0,8)+'01';
+$('vHasta').value=hoyISO();
 $('mMes').value=hoy.getMonth();
 $('mAnio').value=hoy.getFullYear();
 iniciarFirma();
